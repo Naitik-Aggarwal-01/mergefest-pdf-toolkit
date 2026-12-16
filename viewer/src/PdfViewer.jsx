@@ -26,6 +26,12 @@ const FALLBACK_VIEW_HEIGHT = 800;
 const COMPACT_BELOW = 400;
 const COMPACT_WITH_TITLE_BELOW = 520;
 
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1).replace(/\.0$/, "")} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, "")} MB`;
+}
+
 export default function PdfViewer(props) {
   // A new URL starts again from scratch: zoom, page and scroll position.
   return <Viewer key={props.url} {...props} />;
@@ -41,7 +47,7 @@ function Viewer({
   className,
   style,
 }) {
-  const { pdf, error } = useDocument(url);
+  const { pdf, error, progress, retry } = useDocument(url);
   const pageSizes = usePageSizes(pdf);
   const shownTitle = useDocumentTitle(pdf, title);
   const viewerRef = useRef(null);
@@ -115,11 +121,43 @@ function Viewer({
   if (error) {
     content = (
       <div className="ptk-message" role="alert">
-        Couldn&apos;t open this PDF. {error.message}
+        <div>Couldn&apos;t open this PDF. {error.message}</div>
+        <button type="button" className="ptk-button ptk-retry" onClick={retry}>
+          Try again
+        </button>
       </div>
     );
   } else if (layout.length === 0) {
-    content = <div className="ptk-message">Loading…</div>;
+    if (progress && progress.total > 0) {
+      const clamped = Math.min(Math.max(progress.loaded, 0), progress.total);
+      const percent = Math.round((clamped / progress.total) * 100);
+      content = (
+        <div className="ptk-message">
+          <progress
+            className="ptk-progress"
+            value={clamped}
+            max={progress.total}
+            aria-label="Downloading PDF"
+            aria-valuetext={`${percent}%`}
+          />
+          <div className="ptk-progress-label">Loading… {percent}%</div>
+        </div>
+      );
+    } else if (progress) {
+      const downloaded = formatBytes(progress.loaded);
+      content = (
+        <div className="ptk-message">
+          <progress
+            className="ptk-progress"
+            aria-label="Downloading PDF"
+            aria-valuetext={`${downloaded} downloaded`}
+          />
+          <div className="ptk-progress-label">Loading… {downloaded}</div>
+        </div>
+      );
+    } else {
+      content = <div className="ptk-message">Loading…</div>;
+    }
   } else {
     content = (
       <div className="ptk-pages" style={{ paddingTop: PAGE_GAP }}>

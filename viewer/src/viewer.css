@@ -182,6 +182,25 @@
   color: var(--ptk-muted-text);
 }
 
+.ptk-progress {
+  display: block;
+  width: min(240px, 80%);
+  height: 6px;
+  margin: 0 auto 10px;
+  accent-color: #1f6feb;
+}
+
+.ptk-progress-label {
+  font-variant-numeric: tabular-nums;
+}
+
+.ptk-retry {
+  margin-top: 12px;
+  border-color: var(--ptk-border);
+  color: var(--ptk-text);
+  font-size: 14px;
+}
+
 .ptk-thumbnail {
   position: relative;
   flex: none;

@@ -37,15 +37,24 @@ export function setWorkerSrc(src) {
 export function loadDocument(url) {
   let destroyed = false;
   let innerTask = null;
+  let progressHandler = null;
 
   const promise = getPdfjs().then((pdfjs) => {
     if (destroyed) return undefined;
     innerTask = pdfjs.getDocument({ url });
+    if (progressHandler) innerTask.onProgress = progressHandler;
     return innerTask.promise;
   });
 
   return {
     promise,
+    get onProgress() {
+      return progressHandler;
+    },
+    set onProgress(fn) {
+      progressHandler = fn;
+      if (innerTask) innerTask.onProgress = fn;
+    },
     destroy: () => {
       destroyed = true;
       if (innerTask) innerTask.destroy();

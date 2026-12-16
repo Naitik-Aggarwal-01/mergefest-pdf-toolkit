@@ -532,4 +532,131 @@ describe("PdfViewer", () => {
     expect(pageCanvas.width).toBe(600);
     expect(pageCanvas.height).toBe(800);
   });
+  it("shows a determinate progress bar when the file size is known", async () => {
+    let resolvePdf;
+    const task = {
+      promise: new Promise((resolve) => {
+        resolvePdf = resolve;
+      }),
+      destroy: vi.fn(),
+    };
+    loadDocument.mockImplementation(() => task);
+
+    render(<PdfViewer url="/big.pdf" />);
+
+    act(() => {
+      task.onProgress({ loaded: 250, total: 1000 });
+    });
+
+    const bar = screen.getByRole("progressbar", { name: "Downloading PDF" });
+    expect(bar).toHaveAttribute("value", "250");
+    expect(bar).toHaveAttribute("max", "1000");
+    expect(bar).toHaveAttribute("aria-valuetext", "25%");
+    expect(screen.getByText("Loading… 25%")).toBeInTheDocument();
+
+    await act(async () => {
+      resolvePdf(pdf);
+      await task.promise;
+    });
+
+    expect(await screen.findByText("1 / 3")).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("shows downloaded bytes instead of a percentage when the file size is unknown", () => {
+    const task = {
+      promise: new Promise(() => {}),
+      destroy: vi.fn(),
+    };
+    loadDocument.mockImplementation(() => task);
+
+    render(<PdfViewer url="/stream.pdf" />);
+
+    act(() => {
+      task.onProgress({ loaded: 512 * 1024, total: 0 });
+    });
+
+    const bar = screen.getByRole("progressbar", { name: "Downloading PDF" });
+    expect(bar).not.toHaveAttribute("value");
+    expect(bar).toHaveAttribute("aria-valuetext", "512 KB downloaded");
+    expect(screen.getByText("Loading… 512 KB")).toBeInTheDocument();
+    expect(screen.queryByText(/%/)).toBeNull();
+  });
+
+  it("retries multiple times on failure without leaking progress from earlier attempts", async () => {
+    const user = userEvent.setup();
+    const tasks = [];
+    loadDocument.mockImplementation(() => {
+      let resolve;
+      let reject;
+      const promise = new Promise((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      const task = { promise, destroy: vi.fn(), resolve, reject };
+      tasks.push(task);
+      return task;
+    });
+
+    render(<PdfViewer url="/flaky.pdf" />);
+    expect(tasks).toHaveLength(1);
+
+    await act(async () => {
+      tasks[0].reject(new Error("Connection lost"));
+      await tasks[0].promise.catch(() => {});
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Connection lost");
+
+    // First retry: reports 50% progress, then fails again.
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(tasks).toHaveLength(2);
+
+    act(() => {
+      tasks[1].onProgress({ loaded: 50, total: 100 });
+    });
+    expect(screen.getByText("Loading… 50%")).toBeInTheDocument();
+
+    await act(async () => {
+      tasks[1].reject(new Error("Timed out"));
+      await tasks[1].promise.catch(() => {});
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Timed out");
+
+    // Second retry: old 50% progress must not show on the new attempt.
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(tasks).toHaveLength(3);
+    expect(screen.queryByText("Loading… 50%")).toBeNull();
+    expect(screen.getByText("Loading…")).toBeInTheDocument();
+
+    await act(async () => {
+      tasks[2].resolve(pdf);
+      await tasks[2].promise;
+    });
+    expect(await screen.findByText("1 / 3")).toBeInTheDocument();
+  });
+
+  it("throttles rapid progress updates during a long download", () => {
+    const task = {
+      promise: new Promise(() => {}),
+      destroy: vi.fn(),
+    };
+    loadDocument.mockImplementation(() => task);
+
+    let renders = 0;
+    function TrackedViewer() {
+      renders += 1;
+      return <PdfViewer url="/huge.pdf" />;
+    }
+
+    render(<TrackedViewer />);
+    const baselineRenders = renders;
+
+    act(() => {
+      for (let i = 1; i <= 200; i += 1) {
+        task.onProgress({ loaded: i * 1024, total: 200 * 1024 });
+      }
+    });
+
+    expect(renders - baselineRenders).toBeLessThan(10);
+  });
 });
